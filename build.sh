@@ -19,10 +19,9 @@ USE_XSA=false
 USE_SDT=false
 SDT=""
 
-# Vivado designs repo. Defaults to the public GitHub mirror; pass -internal
-# to clone from the Xilinx gitenterprise mirror instead.
+# Vivado designs repo. Defaults to the public GitHub mirror; pass -designs <path or url>
+# to use a local directory or another repository instead.
 HW_REPO_URL_PUBLIC="https://github.com/Xilinx/amr_vivado_designs.git"
-HW_REPO_URL_INTERNAL="git@github-amdeng:AMD-AECG-SSW-PUBLIC/amr_vivado_designs.git"
 HW_REPO_URL="${HW_REPO_URL_PUBLIC}"
 
 # Profile name -> repo-relative path to the Vivado platform directory
@@ -38,14 +37,15 @@ print_help() {
 	  -profile <name>     Profile to build for (${!PROFILE_PLATFORM_PATHS[*]}, v80ll with -xsa or -sdt)
 	  -xsa <path>         XSA to generate BSP from
 	  -sdt <path>         SDT folder path
-	  -internal           Clone amr_vivado_designs from the internal
-	                      gitenterprise mirror instead of public GitHub
+	  -designs <path|url> Use a local amr_vivado_designs directory or another repository
+	                      instead of the public GitHub mirror (-internal is an alias)
 	  -h, -help, --help   Show this help message
 
 	Examples:
 	  ./build.sh -profile rave
 	  ./build.sh -sdt /path/to/sdt -profile v80
 	  ./build.sh -xsa /path/to/example.xsa -profile rave
+	  ./build.sh -profile v80 --designs ../amr_vivado_designs
 
 	=========================================================================================
 	EOF
@@ -65,7 +65,7 @@ while [[ $# -gt 0 ]]; do
 		print_help
 		exit 0
 		;;
-	-xsa)
+	-xsa|--xsa)
 		shift
 		if [[ -z "${1:-}" ]]; then
 			echo "Error: -xsa requires a path argument"
@@ -75,7 +75,7 @@ while [[ $# -gt 0 ]]; do
 		USE_XSA=true
 		echo "Using xsa=${XSA}"
 		;;
-	-profile)
+	-profile|--profile)
 		shift
 		if [[ -z "${1:-}" ]]; then
 			echo "Error: -profile requires a profile name"
@@ -84,7 +84,7 @@ while [[ $# -gt 0 ]]; do
 		PROFILE="$1"
 		echo "Using profile=${PROFILE}"
 		;;
-	-sdt)
+	-sdt|--sdt)
 		shift
 		if [[ -z "${1:-}" ]]; then
 			echo "Error: -sdt requires a path argument"
@@ -94,9 +94,18 @@ while [[ $# -gt 0 ]]; do
 		USE_SDT=true
 		echo "Using sdt=${SDT}"
 		;;
-	-internal)
-		HW_REPO_URL="${HW_REPO_URL_INTERNAL}"
-		echo "Using internal repo=${HW_REPO_URL}"
+	-designs|--designs|-internal|--internal)
+		shift
+		if [[ -z "${1:-}" ]]; then
+			echo "Error: -designs requires a path or a url argument"
+			exit 1
+		fi
+		if [[ -d "$1" ]]; then
+			HW_REPO_URL="$(resolve_absolute_path "$1")"
+		else
+			HW_REPO_URL="$1"
+		fi
+		echo "Using designs repo=${HW_REPO_URL}"
 		;;
 	*)
 		echo "Warning: Unknown option '$1' (ignored)"
@@ -123,8 +132,13 @@ if ! $USE_XSA && ! $USE_SDT; then
 	pushd "${HW_DIR}"
 
 	platform_path="${PROFILE_PLATFORM_PATHS[$PROFILE]}"
-	echo "Cloning ${HW_REPO_URL}"
-	git clone "${HW_REPO_URL}" amr_vivado_designs
+	if [[ -d "${HW_REPO_URL}" ]]; then
+		echo "Copying local repo ${HW_REPO_URL}"
+		cp -r "${HW_REPO_URL}" amr_vivado_designs
+	else
+		echo "Cloning ${HW_REPO_URL}"
+		git clone "${HW_REPO_URL}" amr_vivado_designs
+	fi
 	cd "amr_vivado_designs/${platform_path}"
 	make xsa
 	XSA="$(realpath "project/$(basename "${platform_path}").xsa")"
