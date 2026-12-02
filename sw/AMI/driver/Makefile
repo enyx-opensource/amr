@@ -18,10 +18,12 @@ $(TARGET_MODULE)-objs += ami_program.o
 $(TARGET_MODULE)-objs += amc_proxy.o
 $(TARGET_MODULE)-objs += ami_gcq.o
 
-CFLAGS       :=
+AMI_CFLAGS   :=
 DRIVER_DIR   := $(PWD)
 INCLUDE_DIRS := $(DRIVER_DIR)
-KERNEL_DIR   := /lib/modules/`uname -r`/build
+# Kernel build tree: override from the environment or the command line to
+# build for a kernel other than the running one (DKMS, containers).
+KERNEL_DIR   ?= /lib/modules/`uname -r`/build
 
 #CFLAGS_file_name will apply the macros to those files
 # CFLAGS_versal_amc.o:=-DDEBUG
@@ -29,7 +31,7 @@ KERNEL_DIR   := /lib/modules/`uname -r`/build
 #To apply the macro to all the source files compiled with this makefile
 # ccflags-y:=-DDEBUG
 ccflags-y :=-DDEBUG -DVERBOSE_DEBUG
-ccflags-y += $(addprefix -I,$(INCLUDE_DIRS)) $(CFLAGS)
+ccflags-y += $(addprefix -I,$(INCLUDE_DIRS)) $(AMI_CFLAGS)
 
 all: clean
 	$(MAKE) -C ${KERNEL_DIR} M=${PWD} modules

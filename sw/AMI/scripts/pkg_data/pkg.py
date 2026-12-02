@@ -265,7 +265,7 @@ def append_git_to_makefile(id, makefile):
     modified = False
     for i, line in enumerate(lines):
         # Match CFLAGS line (handle various formats)
-        if re.match(r'^CFLAGS\s*[:+]?=', line):
+        if re.match(r'^(AMI_)?CFLAGS\s*[:+]?=', line):
             # Remove trailing newline
             line = line.rstrip('\n')
             # Append git defines
