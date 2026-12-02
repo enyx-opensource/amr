@@ -18,6 +18,7 @@ PROFILE="rave"
 USE_XSA=false
 USE_SDT=false
 SDT=""
+JOBS=8
 
 # Vivado designs repo. Defaults to the public GitHub mirror; pass -designs <path or url>
 # to use a local directory or another repository instead.
@@ -39,6 +40,7 @@ print_help() {
 	  -sdt <path>         SDT folder path
 	  -designs <path|url> Use a local amr_vivado_designs directory or another repository
 	                      instead of the public GitHub mirror (-internal is an alias)
+	  -jobs <n>           Number of parallel synthesis/implementation jobs (default: ${JOBS})
 	  -h, -help, --help   Show this help message
 
 	Examples:
@@ -107,6 +109,15 @@ while [[ $# -gt 0 ]]; do
 		fi
 		echo "Using designs repo=${HW_REPO_URL}"
 		;;
+	-jobs|--jobs)
+		shift
+		if [[ ! "${1:-}" =~ ^[1-9][0-9]*$ ]]; then
+			echo "Error: -jobs requires a positive integer"
+			exit 1
+		fi
+		JOBS="$1"
+		echo "Using jobs=${JOBS}"
+		;;
 	*)
 		echo "Warning: Unknown option '$1' (ignored)"
 		;;
@@ -140,7 +151,7 @@ if ! $USE_XSA && ! $USE_SDT; then
 		git clone "${HW_REPO_URL}" amr_vivado_designs
 	fi
 	cd "amr_vivado_designs/${platform_path}"
-	make xsa
+	make xsa JOBS="${JOBS}"
 	XSA="$(realpath "project/$(basename "${platform_path}").xsa")"
 	USE_XSA=true
 
