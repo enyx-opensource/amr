@@ -12,6 +12,12 @@
 #   ./build.sh -xsa <path_to_xsa> -profile <v80|rave>
 #   ./build.sh -sdt <path_to_sdt> -profile <v80|rave>
 #   ./build.sh -profile <v80|rave> -output <dir>   # write build results to <dir>
+#
+# The tools are taken from the environment: source their settings
+# before running this script.
+#   source <Vivado install>/settings64.sh   # only to build the hardware (no -xsa / -sdt)
+#   source <Vitis install>/settings64.sh
+#   export PATH=<Vitis install>/gnu/armr5/lin/gcc-arm-none-eabi/bin:${PATH}   # R5 compiler
 
 set -Eeuo pipefail
 
@@ -63,6 +69,15 @@ print_help() {
 
 	=========================================================================================
 	EOF
+}
+
+# Stops with the way to set up a tool when its environment variable is not set.
+# $1: variable set by the settings64.sh of the tool, $2: name of the tool
+require_tool_env() {
+	if [[ -z "${!1:-}" ]]; then
+		echo "Error: ${1} is not set. Source the settings64.sh of ${2} before running this script." >&2
+		exit 1
+	fi
 }
 
 resolve_absolute_path() {
@@ -176,6 +191,9 @@ if ! $USE_XSA && ! $USE_SDT; then
 		git clone "${HW_REPO_URL}" amr_vivado_designs
 	fi
 	cd "amr_vivado_designs/${platform_path}"
+
+	require_tool_env XILINX_VIVADO Vivado
+
 	make xsa JOBS="${JOBS}"
 	XSA="$(realpath "project/$(basename "${platform_path}").xsa")"
 	USE_XSA=true
@@ -184,6 +202,13 @@ if ! $USE_XSA && ! $USE_SDT; then
 fi
 
 # Build OSPI and AMC FW
+require_tool_env XILINX_VITIS Vitis
+if ! command -v armr5-none-eabi-gcc >/dev/null 2>&1; then
+	echo "Error: armr5-none-eabi-gcc is not in the PATH. Add the R5 compiler of Vitis to it:" >&2
+	echo "       export PATH=\${XILINX_VITIS}/gnu/armr5/lin/gcc-arm-none-eabi/bin:\${PATH}" >&2
+	exit 1
+fi
+
 if $USE_XSA; then
 	"${SCRIPT_DIR}/fw/AMC/scripts/build.sh" -xsa "${XSA}" -profile "${PROFILE}"
 else
