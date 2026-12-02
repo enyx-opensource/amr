@@ -45,6 +45,10 @@ used here (do not pre-add 32). */
 #define HAL_PL_MAC_REGS_MSB_OFFSET   (0x4U) /* R/W: MAC[47:32] in bits 15:0 */
 #define HAL_PL_MAC_REGS_COUNT_OFFSET (0x8U) /* R/W: MAC address count in bits 7:0 */
 #define HAL_PL_MAC_REGS_VALID_OFFSET (0xCU) /* WO: bit 0 = 1 declares the parameters available */
+/* FPGA temperature (SYSMON) written to the PL: signed, 0.1 degC units (200 = 20.0 degC), bits 15:0.
+ * Written at each PL request, then every HAL_PL_TEMP_PERIOD_MS. */
+#define HAL_PL_TEMP_REGS_OFFSET (0x10U) /* R/W: temperature in 0.1 degC, signed, bits 15:0 */
+#define HAL_PL_TEMP_PERIOD_MS   (1000U) /* Period of the temperature write */
 /* PL request IRQ (rising edge): PL_PS_GROUP0[0], GIC ID 116. Raw SPI number (the BSP adds 32).
  * No 'interrupts' entry in pl.dtsi. */
 #define HAL_PL_MAC_REGS_IRQ (84U)

@@ -174,6 +174,8 @@ static int iWriteMacToPl(void);
 static void vMacRequestIsr(void* pvCallBackRef);
 static int iInitMacRequestIrq(void);
 static void vProcessPendingMacWrite(void);
+static int iWriteTempToPl(void);
+static void vProcessPeriodicTempWrite(void);
 #endif
 
 /**
@@ -255,6 +257,8 @@ static volatile int iSmbusOobInitPending = FALSE; /* Deferred init after runtime
 static volatile int iMacWritePending = FALSE; /* Set by the PL IRQ, cleared by the main task */
 static volatile uint32_t ulMacRequestCount = 0U; /* Number of PL requests */
 static int iMacFailureLogged               = FALSE; /* Log a failure only once */
+static int iPlSlaveSeen                    = FALSE; /* The PL has asked for its parameters once: the slave is there */
+static uint32_t ulTempTicks                = 0U;    /* Main task periods since the last write */
 #endif
 
 
@@ -423,6 +427,7 @@ static void vTaskFuncMain(void)
 #endif
 #if (HAL_PL_MAC_REGS_FEATURE == 1)
 		vProcessPendingMacWrite();
+		vProcessPeriodicTempWrite();
 #endif
 		iOSAL_Task_SleepMs(AMC_TASK_SLEEP_MS);
 	}
@@ -1009,6 +1014,52 @@ static int iWriteMacToPl(void)
 }
 
 /**
+ * @brief   Write the FPGA temperature (SYSMON) to the PL register, in 0.1 degC (signed)
+ *
+ * Nothing is written if the SYSMON is not initialised or cannot be read.
+ */
+static int iWriteTempToPl(void)
+{
+	int iStatus  = ERROR;
+	float fTempC = 0.0f;
+
+	if ((AMC_CFG_SYSMON_INITIALISED == (ullAmcInitStatus & AMC_CFG_SYSMON_INITIALISED)) &&
+		(OK == iSYS_MON_ReadTemperature(&fTempC))) {
+		/* Round to 0.1 degC, saturate to int16 */
+		float fTenths = fTempC * 10.0f;
+		int32_t lTenths = (int32_t)((fTenths >= 0.0f) ? (fTenths + 0.5f) : (fTenths - 0.5f));
+
+		if (lTenths > INT16_MAX) {
+			lTenths = INT16_MAX;
+		} else if (lTenths < INT16_MIN) {
+			lTenths = INT16_MIN;
+		}
+
+		HAL_IO_WRITE32((uint32_t)(uint16_t)(int16_t)lTenths,
+					   HAL_PL_MAC_REGS_BASE_ADDR + HAL_PL_TEMP_REGS_OFFSET);
+		iStatus = OK;
+	}
+
+	return iStatus;
+}
+
+/**
+ * @brief   Write the temperature to the PL every HAL_PL_TEMP_PERIOD_MS
+ *
+ * Starts after the first PL request, to avoid accessing a bitstream without the PL registers.
+ */
+static void vProcessPeriodicTempWrite(void)
+{
+	if (TRUE == iPlSlaveSeen) {
+		ulTempTicks++;
+		if (ulTempTicks >= (HAL_PL_TEMP_PERIOD_MS / AMC_TASK_SLEEP_MS)) {
+			ulTempTicks = 0U;
+			(void)iWriteTempToPl();
+		}
+	}
+}
+
+/**
  * @brief   PL request IRQ handler (rising edge)
  *
  * Masks the IRQ and flags the main task, which does the write and re-enables the IRQ.
@@ -1050,6 +1101,10 @@ static void vProcessPendingMacWrite(void)
 		iMacWritePending = FALSE;
 
 		(void)iWriteMacToPl();
+
+		/* The PL registers are present and were reset: write the temperature too */
+		iPlSlaveSeen = TRUE;
+		(void)iWriteTempToPl();
 
 		/* Re-enable the IRQ: the PL repeats its request until answered */
 		(void)iOSAL_Interrupt_Enable(HAL_PL_MAC_REGS_IRQ);
