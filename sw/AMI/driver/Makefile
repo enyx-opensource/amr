@@ -30,7 +30,12 @@ KERNEL_DIR   ?= /lib/modules/`uname -r`/build
 
 #To apply the macro to all the source files compiled with this makefile
 # ccflags-y:=-DDEBUG
+# Verbose driver logging; set AMI_DEBUG=0 for production builds (pr_debug is
+# then still available at run time through dynamic debug).
+AMI_DEBUG    ?= 1
+ifeq ($(AMI_DEBUG),1)
 ccflags-y :=-DDEBUG -DVERBOSE_DEBUG
+endif
 ccflags-y += $(addprefix -I,$(INCLUDE_DIRS)) $(AMI_CFLAGS)
 
 all: clean
