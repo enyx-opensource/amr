@@ -4,18 +4,20 @@
 # SPDX-License-Identifier: MIT
 #
 # Standalone AMI kernel driver build (independent from the hw and fw stages).
-# Builds the .deb packages from sw/AMI: ami, libami, amitool.
+# Builds the .deb and/or .rpm packages from sw/AMI: ami, libami, amitool.
 # The sources are built from a private copy of sw/AMI, so concurrent runs with
 # different -output directories do not interfere with each other.
 #
 # Usage:
-#   ./build_driver.sh [-output <dir>]
+#   ./build_driver.sh [-format <deb|rpm|all>] [-output <dir>]
 
 set -Eeuo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AMI_SRC="${SCRIPT_DIR}/sw/AMI"
-EXPECTED_DEBS=(ami libami amitool)
+EXPECTED_PACKAGES=(ami libami amitool)
+# Package format: deb (default, needs dpkg-deb), rpm (needs rpmbuild) or all
+FORMAT="deb"
 
 # Build results directory. Defaults to the current directory.
 OUTPUT_DIR="$(pwd)"
@@ -24,6 +26,9 @@ print_help() {
 	cat <<-EOF
 	================================ AMI driver build script ================================
 
+	  -format <deb|rpm|all>
+	                      Package format to build: deb (needs dpkg-deb), rpm (needs
+	                      rpmbuild) or all. Default: deb
 	  -output <path>      Directory where build_ami/ is written. Created if missing.
 	                      Use a distinct directory per concurrent run.
 	                      Default: current directory
@@ -31,6 +36,7 @@ print_help() {
 
 	Examples:
 	  ./build_driver.sh
+	  ./build_driver.sh -format rpm
 	  ./build_driver.sh -output /data/runs/ami_1
 
 	=========================================================================================
@@ -42,6 +48,18 @@ while [[ $# -gt 0 ]]; do
 	-h|-help|--help)
 		print_help
 		exit 0
+		;;
+	-format|--format)
+		shift
+		case "${1:-}" in
+		deb|rpm|all)
+			FORMAT="$1"
+			;;
+		*)
+			echo "Error: -format requires an argument (deb, rpm or all)" >&2
+			exit 1
+			;;
+		esac
 		;;
 	-output|--output|-out|--out)
 		shift
@@ -61,7 +79,13 @@ while [[ $# -gt 0 ]]; do
 	shift
 done
 
-for tool in dpkg-deb python3 git; do
+REQUIRED_TOOLS=(python3 git)
+case "${FORMAT}" in
+deb) REQUIRED_TOOLS+=(dpkg-deb) ;;
+rpm) REQUIRED_TOOLS+=(rpmbuild) ;;
+all) REQUIRED_TOOLS+=(dpkg-deb rpmbuild) ;;
+esac
+for tool in "${REQUIRED_TOOLS[@]}"; do
 	if ! command -v "${tool}" >/dev/null 2>&1; then
 		echo "Error: required tool '${tool}' not found" >&2
 		exit 1
@@ -84,6 +108,7 @@ export GIT_DIR="${GIT_DIR_ABS}"
 export GIT_WORK_TREE="${SCRIPT_DIR}"
 
 echo "Using output dir=${OUTPUT_DIR}"
+echo "Using package format=${FORMAT}"
 
 # The packaging scripts build in place (make clean/make in driver, api, app):
 # work on a private copy of sw/AMI, removed on exit.
@@ -92,18 +117,26 @@ trap 'rm -rf "${WORK_DIR}"' EXIT
 cp -a "${AMI_SRC}/." "${WORK_DIR}/"
 
 cd "${OUTPUT_DIR}"
-"${WORK_DIR}/scripts/build.sh" -driver ami
+"${WORK_DIR}/scripts/build.sh" -driver ami -format "${FORMAT}"
 
 # sw/AMI/scripts/build.sh exits 0 even when no package was produced: check ourselves.
+# deb files are named <pkg>_<version>_<arch>.deb, rpm files <pkg>-<version>-<release>.<arch>.rpm
+case "${FORMAT}" in
+deb) PATTERNS=("_*.deb") ;;
+rpm) PATTERNS=("-*.rpm") ;;
+all) PATTERNS=("_*.deb" "-*.rpm") ;;
+esac
 missing=0
-for pkg in "${EXPECTED_DEBS[@]}"; do
-	if ! compgen -G "${OUTPUT_DIR}/build_ami/${pkg}_*.deb" >/dev/null; then
-		echo "Error: package '${pkg}' not found in ${OUTPUT_DIR}/build_ami" >&2
-		missing=1
-	fi
+for pkg in "${EXPECTED_PACKAGES[@]}"; do
+	for pattern in "${PATTERNS[@]}"; do
+		if ! compgen -G "${OUTPUT_DIR}/build_ami/${pkg}${pattern}" >/dev/null; then
+			echo "Error: package '${pkg}${pattern}' not found in ${OUTPUT_DIR}/build_ami" >&2
+			missing=1
+		fi
+	done
 done
 if [[ "${missing}" -ne 0 ]]; then
 	exit 1
 fi
 
-echo "OK: ${EXPECTED_DEBS[*]} packages in ${OUTPUT_DIR}/build_ami"
+echo "OK: ${EXPECTED_PACKAGES[*]} (${FORMAT}) packages in ${OUTPUT_DIR}/build_ami"
