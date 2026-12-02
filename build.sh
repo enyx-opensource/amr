@@ -10,8 +10,13 @@
 #   ./build.sh -profile <v80|rave>
 #   ./build.sh -xsa <path_to_xsa> -profile <v80|rave>
 #   ./build.sh -sdt <path_to_sdt> -profile <v80|rave>
+#   ./build.sh -profile <v80|rave> -output <dir>   # write build results to <dir>
 
 set -Eeuo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Build results directory. Defaults to the current directory (historical behaviour).
+OUTPUT_DIR="$(pwd)"
 
 XSA="ve2302_xdma_base.xsa"
 PROFILE="rave"
@@ -40,6 +45,9 @@ print_help() {
 	  -sdt <path>         SDT folder path
 	  -designs <path|url> Use a local amr_vivado_designs directory or another repository
 	                      instead of the public GitHub mirror (-internal is an alias)
+	  -output <path>      Directory where build results are written (build_<profile>,
+	                      build_amc, amc_bsp). Created if missing.
+	                      Default: current directory
 	  -jobs <n>           Number of parallel synthesis/implementation jobs (default: ${JOBS})
 	  -h, -help, --help   Show this help message
 
@@ -48,6 +56,9 @@ print_help() {
 	  ./build.sh -sdt /path/to/sdt -profile v80
 	  ./build.sh -xsa /path/to/example.xsa -profile rave
 	  ./build.sh -profile v80 --designs ../amr_vivado_designs
+	  ./build.sh -profile v80 --designs ../amr_vivado_designs -jobs 24
+	  ./build.sh -profile v80ll -xsa /path/to/example.xsa
+	  ./build.sh -profile v80 --designs ../amr_vivado_designs -output /data/runs/v80
 
 	=========================================================================================
 	EOF
@@ -92,7 +103,7 @@ while [[ $# -gt 0 ]]; do
 			echo "Error: -sdt requires a path argument"
 			exit 1
 		fi
-		SDT="$1"
+		SDT="$(resolve_absolute_path "$1")"
 		USE_SDT=true
 		echo "Using sdt=${SDT}"
 		;;
@@ -108,6 +119,16 @@ while [[ $# -gt 0 ]]; do
 			HW_REPO_URL="$1"
 		fi
 		echo "Using designs repo=${HW_REPO_URL}"
+		;;
+	-output|--output|-out|--out)
+		shift
+		if [[ -z "${1:-}" ]]; then
+			echo "Error: -output requires a path argument"
+			exit 1
+		fi
+		mkdir -p "$1"
+		OUTPUT_DIR="$(cd "$1" && pwd)"
+		echo "Using output dir=${OUTPUT_DIR}"
 		;;
 	-jobs|--jobs)
 		shift
@@ -129,6 +150,9 @@ if $USE_XSA && $USE_SDT; then
 	echo "Error: -xsa and -sdt are mutually exclusive"
 	exit 1
 fi
+
+# All build results (build_*, amc_bsp) are created relative to the current directory
+cd "${OUTPUT_DIR}"
 
 # Build HW from source when no XSA or SDT is provided
 if ! $USE_XSA && ! $USE_SDT; then
@@ -160,10 +184,10 @@ fi
 
 # Build OSPI and AMC FW
 if $USE_XSA; then
-	./fw/AMC/scripts/build.sh -xsa "${XSA}" -profile "${PROFILE}"
+	"${SCRIPT_DIR}/fw/AMC/scripts/build.sh" -xsa "${XSA}" -profile "${PROFILE}"
 else
-	./fw/AMC/scripts/build.sh -sdt "${SDT}" -profile "${PROFILE}"
+	"${SCRIPT_DIR}/fw/AMC/scripts/build.sh" -sdt "${SDT}" -profile "${PROFILE}"
 fi
 
 # Build AMI/debian packages
-./sw/AMI/scripts/build.sh
+"${SCRIPT_DIR}/sw/AMI/scripts/build.sh"
