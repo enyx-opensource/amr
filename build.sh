@@ -35,7 +35,7 @@ print_help() {
 	cat <<-EOF
 	=================================== AMR Build script ====================================
 
-	  -profile <name>     Profile to build for (${!PROFILE_PLATFORM_PATHS[*]})
+	  -profile <name>     Profile to build for (${!PROFILE_PLATFORM_PATHS[*]}, v80ll with -xsa or -sdt)
 	  -xsa <path>         XSA to generate BSP from
 	  -sdt <path>         SDT folder path
 	  -internal           Clone amr_vivado_designs from the internal
@@ -113,7 +113,7 @@ fi
 # Build HW from source when no XSA or SDT is provided
 if ! $USE_XSA && ! $USE_SDT; then
 	if [[ -z "${PROFILE_PLATFORM_PATHS[$PROFILE]+x}" ]]; then
-		echo "Error: Invalid profile '${PROFILE}'. Supported: ${!PROFILE_PLATFORM_PATHS[*]}"
+		echo "Error: No hardware platform for profile '${PROFILE}' (available: ${!PROFILE_PLATFORM_PATHS[*]}). Pass -xsa or -sdt."
 		exit 1
 	fi
 
