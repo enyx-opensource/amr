@@ -947,7 +947,50 @@ static void vProcessPendingSmbusOobInit(void)
 
 #if (HAL_PL_MAC_REGS_FEATURE == 1)
 /**
- * @brief   Write the MAC base address and count (from the EEPROM) to the PL registers
+ * @brief   Read the 128-bit FPGA DNA from the PMC eFUSE cache
+ *
+ * @param   pulDna  DNA_0 (bits 31:0) to DNA_3 (bits 127:96)
+ */
+static void vReadDnaFromPmc(uint32_t* pulDna)
+{
+	for (uint32_t i = 0U; i < HAL_PL_DNA_WORDS; i++) {
+		pulDna[i] = HAL_IO_READ32(HAL_PMC_EFUSE_CACHE_DNA_ADDR + (i * sizeof(uint32_t)));
+	}
+}
+
+/**
+ * @brief   Write the DNA to the PL registers DNA_0 to DNA_3
+ */
+static void vWriteDnaToPl(const uint32_t* pulDna)
+{
+	for (uint32_t i = 0U; i < HAL_PL_DNA_WORDS; i++) {
+		HAL_IO_WRITE32(pulDna[i],
+					   HAL_PL_MAC_REGS_BASE_ADDR + HAL_PL_DNA_REGS_OFFSET + (i * sizeof(uint32_t)));
+	}
+}
+
+/**
+ * @brief   Read back the PL DNA registers and compare with the DNA written
+ *
+ * @return  TRUE if the 4 registers match, FALSE otherwise
+ */
+static int iDnaReadBackMatches(const uint32_t* pulDna)
+{
+	int iMatch = TRUE;
+
+	for (uint32_t i = 0U; i < HAL_PL_DNA_WORDS; i++) {
+		if (pulDna[i] != HAL_IO_READ32(HAL_PL_MAC_REGS_BASE_ADDR + HAL_PL_DNA_REGS_OFFSET +
+									   (i * sizeof(uint32_t)))) {
+			iMatch = FALSE;
+		}
+	}
+
+	return iMatch;
+}
+
+/**
+ * @brief   Write the MAC base address and count (from the EEPROM) and the FPGA DNA (from the PMC)
+ *          to the PL registers
  *
  * VALID is written only if the read back matches.
  */
@@ -958,6 +1001,7 @@ static int iWriteMacToPl(void)
 	uint8_t aucCount[EEPROM_MAX_FIELD_SIZE] = { 0 };
 	uint8_t ucMacSize                       = 0;
 	uint8_t ucCountSize                     = 0;
+	uint32_t aulDna[HAL_PL_DNA_WORDS]       = { 0 };
 	/* Log a failure only once */
 	int iLog = (FALSE == iMacFailureLogged);
 
@@ -986,12 +1030,23 @@ static int iWriteMacToPl(void)
 		HAL_IO_WRITE32(ulMsb, HAL_PL_MAC_REGS_BASE_ADDR + HAL_PL_MAC_REGS_MSB_OFFSET);
 		HAL_IO_WRITE32(ulCount, HAL_PL_MAC_REGS_BASE_ADDR + HAL_PL_MAC_REGS_COUNT_OFFSET);
 
+		/* The DNA shares the MAC request and VALID */
+		vReadDnaFromPmc(aulDna);
+		vWriteDnaToPl(aulDna);
+
 		if ((ulLsb == HAL_IO_READ32(HAL_PL_MAC_REGS_BASE_ADDR + HAL_PL_MAC_REGS_LSB_OFFSET)) &&
 			(ulMsb == (HAL_IO_READ32(HAL_PL_MAC_REGS_BASE_ADDR + HAL_PL_MAC_REGS_MSB_OFFSET) &
 					   0xFFFFU)) &&
 			(ulCount == (HAL_IO_READ32(HAL_PL_MAC_REGS_BASE_ADDR + HAL_PL_MAC_REGS_COUNT_OFFSET) &
-						 0xFFU))) {
+						 0xFFU)) &&
+			(TRUE == iDnaReadBackMatches(aulDna))) {
 			HAL_IO_WRITE32(1U, HAL_PL_MAC_REGS_BASE_ADDR + HAL_PL_MAC_REGS_VALID_OFFSET);
+			PLL_INF(AMC_NAME,
+					"DNA written to the PL: %08x%08x%08x%08x\r\n",
+					(unsigned int)aulDna[3],
+					(unsigned int)aulDna[2],
+					(unsigned int)aulDna[1],
+					(unsigned int)aulDna[0]);
 			PLL_INF(AMC_NAME,
 					"MAC base address written to the PL: %02x:%02x:%02x:%02x:%02x:%02x (count %u, request %u)\r\n",
 					aucMac[0],
@@ -1004,7 +1059,7 @@ static int iWriteMacToPl(void)
 					(unsigned int)ulMacRequestCount);
 			iStatus = OK;
 		} else if (TRUE == iLog) {
-			PLL_ERR(AMC_NAME, "MAC base address read back from the PL does not match\r\n");
+			PLL_ERR(AMC_NAME, "MAC base address or DNA read back from the PL does not match\r\n");
 		}
 	}
 
