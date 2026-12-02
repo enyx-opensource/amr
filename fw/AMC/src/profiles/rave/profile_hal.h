@@ -21,6 +21,7 @@
 #define HAL_EMMC_MAX_BLOCKS  (0x7690000) /* 64 GBytes / 512 Bytes */
 #define HAL_SMBUS_FEATURE    (0)         /* SMBus stack present (real FAL vs stub) */
 #define HAL_PL_SMBUS_FEATURE (0)         /* SMBus IP is in PL -> defer init until PDI load */
+#define HAL_PL_MAC_REGS_FEATURE (0)      /* No MAC base address registers in the PL */
 
 #define HAL_EEPROM_VERSION            (EEPROM_VERSION_1_0)
 #define HAL_EEPROM_I2C_BUS            (0)

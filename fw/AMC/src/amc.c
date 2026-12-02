@@ -169,6 +169,13 @@ static void vProcessPendingSmbusOobInit(void);
 #endif
 #endif
 
+#if (HAL_PL_MAC_REGS_FEATURE == 1)
+static int iWriteMacToPl(void);
+static void vMacRequestIsr(void* pvCallBackRef);
+static int iInitMacRequestIrq(void);
+static void vProcessPendingMacWrite(void);
+#endif
+
 /**
  * @brief   The main task that init the FAL & proxy drivers
  *
@@ -242,6 +249,12 @@ static XLoader_ClientInstance XLoaderInstance; /* XLoader instance */
 #if (HAL_PL_SMBUS_FEATURE == 1)
 static volatile int iSmbusOobInitPending = FALSE; /* Deferred init after runtime PDI load
                                                      (set from APC task, read from main task) */
+#endif
+
+#if (HAL_PL_MAC_REGS_FEATURE == 1)
+static volatile int iMacWritePending = FALSE; /* Set by the PL IRQ, cleared by the main task */
+static volatile uint32_t ulMacRequestCount = 0U; /* Number of PL requests */
+static int iMacFailureLogged               = FALSE; /* Log a failure only once */
 #endif
 
 
@@ -397,9 +410,19 @@ static void vTaskFuncMain(void)
 		(ullAmcInitStatus & AMC_CFG_OUT_OF_BAND_INITIALISED ? "TRUE" : "FALSE"));
 #endif
 
+#if (HAL_PL_MAC_REGS_FEATURE == 1)
+	/* Listen to PL requests once the boot is over (EEPROM ready) */
+	if (OK != iInitMacRequestIrq()) {
+		PLL_ERR(AMC_NAME, "Error initialising the MAC base address request interrupt\r\n");
+	}
+#endif
+
 	for (;;) {
 #if (HAL_PL_SMBUS_FEATURE == 1)
 		vProcessPendingSmbusOobInit();
+#endif
+#if (HAL_PL_MAC_REGS_FEATURE == 1)
+		vProcessPendingMacWrite();
 #endif
 		iOSAL_Task_SleepMs(AMC_TASK_SLEEP_MS);
 	}
@@ -916,6 +939,123 @@ static void vProcessPendingSmbusOobInit(void)
 	}
 }
 #endif /* HAL_PL_SMBUS_FEATURE */
+
+#if (HAL_PL_MAC_REGS_FEATURE == 1)
+/**
+ * @brief   Write the MAC base address and count (from the EEPROM) to the PL registers
+ *
+ * VALID is written only if the read back matches.
+ */
+static int iWriteMacToPl(void)
+{
+	int iStatus                             = ERROR;
+	uint8_t aucMac[EEPROM_MAX_FIELD_SIZE]   = { 0 };
+	uint8_t aucCount[EEPROM_MAX_FIELD_SIZE] = { 0 };
+	uint8_t ucMacSize                       = 0;
+	uint8_t ucCountSize                     = 0;
+	/* Log a failure only once */
+	int iLog = (FALSE == iMacFailureLogged);
+
+	if (AMC_CFG_EEPROM_INITIALISED != (ullAmcInitStatus & AMC_CFG_EEPROM_INITIALISED)) {
+		if (TRUE == iLog) {
+			PLL_WRN(AMC_NAME,
+					"EEPROM not initialised, MAC base address not written to the PL\r\n");
+		}
+	} else if ((OK != iEEPROM_GetFirstMacAddress(aucMac, &ucMacSize)) ||
+			   (HAL_PL_MAC_ADDRESS_SIZE != ucMacSize)) {
+		if (TRUE == iLog) {
+			PLL_ERR(AMC_NAME, "Failed to read the MAC base address from the EEPROM\r\n");
+		}
+	} else if ((OK != iEEPROM_GetMacAddressCount(aucCount, &ucCountSize)) || (1 != ucCountSize)) {
+		if (TRUE == iLog) {
+			PLL_ERR(AMC_NAME, "Failed to read the MAC address count from the EEPROM\r\n");
+		}
+	} else {
+		/* MAC aa:bb:cc:dd:ee:ff (aucMac[0] = aa) -> MSB = 0x0000aabb, LSB = 0xccddeeff */
+		uint32_t ulMsb   = ((uint32_t)aucMac[0] << 8) | (uint32_t)aucMac[1];
+		uint32_t ulLsb   = ((uint32_t)aucMac[2] << 24) | ((uint32_t)aucMac[3] << 16) |
+						   ((uint32_t)aucMac[4] << 8) | (uint32_t)aucMac[5];
+		uint32_t ulCount = (uint32_t)aucCount[0];
+
+		HAL_IO_WRITE32(ulLsb, HAL_PL_MAC_REGS_BASE_ADDR + HAL_PL_MAC_REGS_LSB_OFFSET);
+		HAL_IO_WRITE32(ulMsb, HAL_PL_MAC_REGS_BASE_ADDR + HAL_PL_MAC_REGS_MSB_OFFSET);
+		HAL_IO_WRITE32(ulCount, HAL_PL_MAC_REGS_BASE_ADDR + HAL_PL_MAC_REGS_COUNT_OFFSET);
+
+		if ((ulLsb == HAL_IO_READ32(HAL_PL_MAC_REGS_BASE_ADDR + HAL_PL_MAC_REGS_LSB_OFFSET)) &&
+			(ulMsb == (HAL_IO_READ32(HAL_PL_MAC_REGS_BASE_ADDR + HAL_PL_MAC_REGS_MSB_OFFSET) &
+					   0xFFFFU)) &&
+			(ulCount == (HAL_IO_READ32(HAL_PL_MAC_REGS_BASE_ADDR + HAL_PL_MAC_REGS_COUNT_OFFSET) &
+						 0xFFU))) {
+			HAL_IO_WRITE32(1U, HAL_PL_MAC_REGS_BASE_ADDR + HAL_PL_MAC_REGS_VALID_OFFSET);
+			PLL_INF(AMC_NAME,
+					"MAC base address written to the PL: %02x:%02x:%02x:%02x:%02x:%02x (count %u, request %u)\r\n",
+					aucMac[0],
+					aucMac[1],
+					aucMac[2],
+					aucMac[3],
+					aucMac[4],
+					aucMac[5],
+					aucCount[0],
+					(unsigned int)ulMacRequestCount);
+			iStatus = OK;
+		} else if (TRUE == iLog) {
+			PLL_ERR(AMC_NAME, "MAC base address read back from the PL does not match\r\n");
+		}
+	}
+
+	iMacFailureLogged = (OK == iStatus) ? FALSE : TRUE;
+
+	return iStatus;
+}
+
+/**
+ * @brief   PL request IRQ handler (rising edge)
+ *
+ * Masks the IRQ and flags the main task, which does the write and re-enables the IRQ.
+ */
+static void vMacRequestIsr(void* pvCallBackRef)
+{
+	(void)pvCallBackRef;
+
+	(void)iOSAL_Interrupt_Disable(HAL_PL_MAC_REGS_IRQ);
+	ulMacRequestCount++;
+	iMacWritePending = TRUE;
+}
+
+/**
+ * @brief   Connect, configure (rising edge) and enable the PL request IRQ
+ *
+ * Must be called from the main task, once the OS is started.
+ */
+static int iInitMacRequestIrq(void)
+{
+	int iStatus = ERROR;
+
+	if ((OSAL_ERRORS_NONE ==
+		 iOSAL_Interrupt_Setup(HAL_PL_MAC_REGS_IRQ, &vMacRequestIsr, NULL)) &&
+		(OSAL_ERRORS_NONE == iOSAL_Interrupt_SetRisingEdge(HAL_PL_MAC_REGS_IRQ)) &&
+		(OSAL_ERRORS_NONE == iOSAL_Interrupt_Enable(HAL_PL_MAC_REGS_IRQ))) {
+		iStatus = OK;
+	}
+
+	return iStatus;
+}
+
+/**
+ * @brief   Handle a pending PL request: write the MAC base address
+ */
+static void vProcessPendingMacWrite(void)
+{
+	if (TRUE == iMacWritePending) {
+		iMacWritePending = FALSE;
+
+		(void)iWriteMacToPl();
+
+		/* Re-enable the IRQ: the PL repeats its request until answered */
+		(void)iOSAL_Interrupt_Enable(HAL_PL_MAC_REGS_IRQ);
+	}
+}
+#endif /* HAL_PL_MAC_REGS_FEATURE */
 
 #if (HAL_SMBUS_FEATURE == 1)
 /**
