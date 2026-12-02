@@ -4,7 +4,8 @@
 # SPDX-License-Identifier: MIT
 #
 # Top-level AMR build script.
-# Builds BSP (amc_bsp), amc.elf, OSPI images, and AMI/debian packages.
+# Builds BSP (amc_bsp), amc.elf and OSPI images.
+# The AMI driver/debian packages are built separately by build_driver.sh.
 #
 # Usage:
 #   ./build.sh -profile <v80|rave>
@@ -188,6 +189,3 @@ if $USE_XSA; then
 else
 	"${SCRIPT_DIR}/fw/AMC/scripts/build.sh" -sdt "${SDT}" -profile "${PROFILE}"
 fi
-
-# Build AMI/debian packages
-"${SCRIPT_DIR}/sw/AMI/scripts/build.sh"
