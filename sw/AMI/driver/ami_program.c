@@ -12,6 +12,7 @@
 #include <linux/version.h>
 
 #include "ami_top.h"
+#include "ami_compat.h"
 #include "ami_program.h"
 #include "ami_amc_control.h"
 #include "ami_sensor.h"
@@ -108,7 +109,7 @@ static int do_image_download(struct amc_control_ctxt *amc_ctrl_ctxt, uint8_t *bu
 				break;
 
 			if (efd_ctx)
-				#if LINUX_VERSION_CODE >= KERNEL_VERSION(6,8,0)
+				#if AMI_EVENTFD_SIGNAL_CTX_ONLY
 					eventfd_signal(efd_ctx);
 				#else
 					eventfd_signal(efd_ctx, bytes_to_write);
@@ -166,7 +167,7 @@ static int do_image_download(struct amc_control_ctxt *amc_ctrl_ctxt, uint8_t *bu
 			buf, (PDI_CHUNK_SIZE * PDI_CHUNK_MULTIPLIER));
 
 		if (!ret && efd_ctx) {
-			#if LINUX_VERSION_CODE >= KERNEL_VERSION(6,8,0)
+			#if AMI_EVENTFD_SIGNAL_CTX_ONLY
 				eventfd_signal(efd_ctx);
 			#else
 				eventfd_signal(efd_ctx, (PDI_CHUNK_SIZE * PDI_CHUNK_MULTIPLIER));
