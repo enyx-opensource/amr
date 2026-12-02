@@ -28,6 +28,20 @@
 #define AXC_MBOX_SIZE                        (10)
 #define AXC_EXTERNAL_DEVICE_TEMP_NOT_SET     (0)
 #define QSFP_MSB_TEMPERATURE_REG             (22)
+
+/* Identifier of a module (SFF-8024, register 0), the memory map depends on it */
+#define MODULE_IDENTIFIER_REG (0)
+#define MODULE_ID_SFP         (0x03)
+#define MODULE_ID_QSFP        (0x0C)
+#define MODULE_ID_QSFP_PLUS   (0x0D)
+#define MODULE_ID_QSFP28      (0x11)
+
+/* SFP (SFF-8472): the temperature is in the diagnostics page, when the module has the diagnostics */
+#define SFP_DIAG_MON_TYPE_REG  (92)
+#define SFP_DIAG_MON_TYPE_MASK (0x40)
+#define SFP_DIAG_I2C_ADDR      (0x51)
+#define SFP_TEMPERATURE_REG    (96)
+#define MODULE_DEFAULT_I2C_ADDR (0)
 #define EXTERNAL_DEVICE_MSB_TO_HEX_BIT_SHIFT (8)
 #define EXTERNAL_DEVICE_SINGLE_VALUE_SIZE    (1)
 #define AXC_PAGE_SELECT_BYTE                 (127)
@@ -149,6 +163,7 @@ typedef struct AXCProxyDriverExternalDeviceLinkedList {
 	AXCProxyDriverExternalDeviceCfg* pxExDevLocalDeviceCfg;
 	AXC_EXTERNAL_DEVICE_STATUS xExDevStatus;
 	float fExDevTemperature;
+	int iExDevTemperatureValid;
 
 	struct AXCProxyDriverExternalDeviceLinkedList* pxNextExDev;
 
@@ -831,7 +846,8 @@ int iAXC_GetTemperature(uint8_t ucExDeviceId, float* pfTemperature)
 			FW_IF_MUXED_DEVICE_CFG* pxCfg =
 				(FW_IF_MUXED_DEVICE_CFG*)ppxCurrentExDev->pxExDevLocalDeviceCfg->pxExDevIf->cfg;
 			if (FW_IF_DEVICE_QSFP == pxCfg->xDevice) {
-				if (AXC_STATUS_PRESENT == ppxCurrentExDev->xExDevStatus) {
+				if ((AXC_STATUS_PRESENT == ppxCurrentExDev->xExDevStatus) &&
+					(TRUE == ppxCurrentExDev->iExDevTemperatureValid)) {
 					/* return temperature value */
 					*pfTemperature = ppxCurrentExDev->fExDevTemperature;
 					iStatus        = OK;
@@ -955,6 +971,53 @@ int iAXC_ValidateRequest(uint8_t ucExDeviceId, uint32_t ulPage, uint32_t ulByteO
 /******************************************************************************/
 
 /**
+ * @brief   Read bytes of the memory map of a module
+ *
+ * @param   pxDev       Module
+ * @param   ucI2cAddr   I2C address of the page to read, MODULE_DEFAULT_I2C_ADDR for the one of the configuration
+ * @param   ucReg       First register
+ * @param   pucData     Buffer for the data
+ * @param   ulSize      Number of bytes
+ *
+ * @return  OK or ERROR
+ */
+static int iReadModuleBytes(AXCProxyDriverExternalDeviceLinkedList* pxDev,
+	uint8_t ucI2cAddr,
+	uint8_t ucReg,
+	uint8_t* pucData,
+	uint32_t ulSize)
+{
+	uint32_t ulBytes = ulSize;
+
+	return (FW_IF_ERRORS_NONE ==
+			   pxDev->pxExDevLocalDeviceCfg->pxExDevIf->read(pxDev->pxExDevLocalDeviceCfg->pxExDevIf,
+				   FW_IF_MUXED_DEVICE_REG_WITH_I2C_ADDR(ucI2cAddr, ucReg),
+				   pucData,
+				   &ulBytes,
+				   FW_IF_TIMEOUT_NO_WAIT))
+		? OK
+		: ERROR;
+}
+
+/**
+ * @brief   Temperature of a module from its two registers
+ *          (QSFP lower page and SFP diagnostics page): signed 16 bits, resolution of 1/256 C
+ */
+static float fDecodeModuleTemperature(uint8_t ucMsb, uint8_t ucLsb)
+{
+	uint16_t usHexValue = (uint16_t)((ucMsb << EXTERNAL_DEVICE_MSB_TO_HEX_BIT_SHIFT) | ucLsb);
+
+	if (QSFP_MAX_POSITIVE_TEMP >= usHexValue) /* +ve Temperature */
+	{
+		return usHexValue * QSFP_TEMPERATURE_RESOLUTION;
+	}
+
+	/* -ve Temperature: ignore the signed bit, since it is already known */
+	usHexValue = usHexValue & QSFP_TEMP_BIT_MASK;
+	return (QSFP_MAX_NEGATIVE_TEMP - usHexValue) * QSFP_TEMPERATURE_RESOLUTION * (-1);
+}
+
+/**
  * @brief   AXC Task to check status and temperature of each External Device.
  */
 static void vProxyDriverTask(void* pvArgs)
@@ -990,53 +1053,80 @@ static void vProxyDriverTask(void* pvArgs)
 					INC_STAT_COUNTER(AXC_PROXY_STATS_FW_IF_IOCTRL)
 
 					switch (pxCfg->xDevice) {
-					case FW_IF_DEVICE_QSFP:
-						if (FW_IF_ERRORS_NONE ==
-							ppxCurrentExDev->pxExDevLocalDeviceCfg->pxExDevIf->read(
-								ppxCurrentExDev->pxExDevLocalDeviceCfg->pxExDevIf,
-								QSFP_MSB_TEMPERATURE_REG,
-								(uint8_t*)&ucTemperatureReq,
-								&ulTemperatureBytes,
-								FW_IF_TIMEOUT_NO_WAIT)) {
+					case FW_IF_DEVICE_QSFP: {
+						uint8_t ucIdentifier = 0;
+						uint8_t ucDiagType   = 0;
+						uint8_t pucTemp[2]   = { 0 };
+						int iTempValid       = FALSE;
+
+						/*
+						 * The memory map depends on the module, read its identifier first: a SFP
+						 * (a QSA, for instance) has no temperature in the registers of a QSFP, they
+						 * hold the name of its vendor.
+						 */
+						if (OK == iReadModuleBytes(ppxCurrentExDev,
+									  MODULE_DEFAULT_I2C_ADDR,
+									  MODULE_IDENTIFIER_REG,
+									  &ucIdentifier,
+									  EXTERNAL_DEVICE_SINGLE_VALUE_SIZE)) {
 							INC_STAT_COUNTER(AXC_PROXY_STATS_FW_IF_READ)
 
-							/* read temperature success - device available */
+							/* the module answers - device available */
 							xNewExDevStatus = AXC_STATUS_PRESENT;
 
-							/*
-							 * Calculate temperature value in celsius
-							 *
-							 * QSFP Temperature reading is a signed 16 bit value with a resolution
-							 * of 1/256 C. The total range is from -128 to +128
-							 *
-							 */
-							usTemperatureHexValue = (ucTemperatureReq.ucTemperatureMsb
-														<< EXTERNAL_DEVICE_MSB_TO_HEX_BIT_SHIFT) |
-								ucTemperatureReq.ucTemperatureLsb;
+							switch (ucIdentifier) {
+							case MODULE_ID_QSFP:
+							case MODULE_ID_QSFP_PLUS:
+							case MODULE_ID_QSFP28:
+								if (OK == iReadModuleBytes(ppxCurrentExDev,
+											  MODULE_DEFAULT_I2C_ADDR,
+											  QSFP_MSB_TEMPERATURE_REG,
+											  pucTemp,
+											  sizeof(pucTemp))) {
+									ppxCurrentExDev->fExDevTemperature =
+										fDecodeModuleTemperature(pucTemp[0], pucTemp[1]);
+									iTempValid = TRUE;
+								} else {
+									INC_ERROR_COUNTER(AXC_PROXY_ERRORS_FW_IF_READ_FAILED)
+								}
+								break;
 
-							if (QSFP_MAX_POSITIVE_TEMP >=
-								usTemperatureHexValue) /* +ve Temperature */
-							{
-								ppxCurrentExDev->fExDevTemperature =
-									usTemperatureHexValue * QSFP_TEMPERATURE_RESOLUTION;
-							} else /* -ve Temperature */
-							{
-								/*
-								 * Ignore the signed bit here, since we have already determined that
-								 * it is a negative temperature
-								 */
-								usTemperatureHexValue = usTemperatureHexValue & QSFP_TEMP_BIT_MASK;
-								ppxCurrentExDev->fExDevTemperature =
-									(QSFP_MAX_NEGATIVE_TEMP - usTemperatureHexValue) *
-									QSFP_TEMPERATURE_RESOLUTION * (-1);
+							case MODULE_ID_SFP:
+								/* Temperature of the diagnostics page, when the module has the diagnostics */
+								if ((OK == iReadModuleBytes(ppxCurrentExDev,
+											  MODULE_DEFAULT_I2C_ADDR,
+											  SFP_DIAG_MON_TYPE_REG,
+											  &ucDiagType,
+											  EXTERNAL_DEVICE_SINGLE_VALUE_SIZE)) &&
+									(0 != (ucDiagType & SFP_DIAG_MON_TYPE_MASK)) &&
+									(OK == iReadModuleBytes(ppxCurrentExDev,
+											  SFP_DIAG_I2C_ADDR,
+											  SFP_TEMPERATURE_REG,
+											  pucTemp,
+											  sizeof(pucTemp)))) {
+									ppxCurrentExDev->fExDevTemperature =
+										fDecodeModuleTemperature(pucTemp[0], pucTemp[1]);
+									iTempValid = TRUE;
+								}
+								break;
+
+							default:
+								/* Another kind of module: no temperature */
+								break;
 							}
 						} else {
 							INC_ERROR_COUNTER(AXC_PROXY_ERRORS_FW_IF_READ_FAILED)
 
-							/* read temperature error - device not available */
+							/* read error - device not available */
 							xNewExDevStatus = AXC_STATUS_NOT_PRESENT;
 						}
+
+						ppxCurrentExDev->iExDevTemperatureValid = iTempValid;
+						if (FALSE == iTempValid) {
+							ppxCurrentExDev->fExDevTemperature = AXC_EXTERNAL_DEVICE_TEMP_NOT_SET;
+						}
 						break;
+					}
 
 					case FW_IF_DEVICE_DIMM:
 						/* DIMM */
@@ -1167,6 +1257,7 @@ static int iInsertExDevListBegin(AXCProxyDriverExternalDeviceCfg* pxExDevCfg)
 			/* set data */
 			pxLink->pxExDevLocalDeviceCfg = pxExDevCfg;
 			pxLink->fExDevTemperature     = AXC_EXTERNAL_DEVICE_TEMP_NOT_SET;
+			pxLink->iExDevTemperatureValid = FALSE;
 			pxLink->xExDevStatus          = AXC_STATUS_FAILED;
 
 			/* point this link to old first link */
