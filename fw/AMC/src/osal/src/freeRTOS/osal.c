@@ -26,6 +26,10 @@
 #include "osal.h"
 #include "standard.h"
 
+/* Interrupt controller address, defined by the FreeRTOS port */
+#include "xinterrupt_wrap.h"
+extern uintptr_t IntrControllerAddr;
+
 
 /*****************************************************************************/
 /* Defines                                                                   */
@@ -1711,6 +1715,23 @@ int iOSAL_Interrupt_Disable(uint8_t ucInterruptID)
 	iStatus = OSAL_ERRORS_NONE;
 
 	return iStatus;
+}
+
+
+/**
+ * @brief   Configure an interrupt as rising edge sensitive
+ */
+int iOSAL_Interrupt_SetRisingEdge(uint8_t ucInterruptID)
+{
+	RETURN_IF_OS_NOT_STARTED;
+
+	/* The trigger type is carried in the interrupt ID bits 15:12 */
+	XSetPriorityTriggerType((u32)ucInterruptID |
+								((u32)XIL_TRIG_LOW_TO_HIGH_EDGE << XINTC_TRIGGER_SHIFT),
+		XINTERRUPT_DEFAULT_PRIORITY,
+		IntrControllerAddr);
+
+	return OSAL_ERRORS_NONE;
 }
 
 

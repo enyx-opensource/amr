@@ -83,6 +83,14 @@ typedef struct {
 } FWIfMuxedDeviceInitCfg;
 
 /**
+ * @brief   I2C address of a read, in the bits 8 and above of the register parameter
+ *          When it is 0 the address of the configuration of the device is used
+ */
+#define FW_IF_MUXED_DEVICE_I2C_ADDR_SHIFT (8)
+#define FW_IF_MUXED_DEVICE_REG_WITH_I2C_ADDR(ucAddr, ucReg) \
+	((((uint64_t)(ucAddr)) << FW_IF_MUXED_DEVICE_I2C_ADDR_SHIFT) | ((uint64_t)(ucReg)))
+
+/**
  * @struct  FW_IF_MUXED_DEVICE_CFG
  * @brief   config options for Muxed Device interfaces
  *          (generic across all Muxed Device interfaces)

@@ -51,7 +51,7 @@ else()
         set(FW_SYS_MON_PATH "src/device_drivers/sensors/sys_mon/aved/sys_mon.c")
         set(FW_OSPI_PATH    "src/device_drivers/ospi/aved/ospi.c")
         set(FW_IF_OSPI_PATH "src/fal/ospi/fw_if_ospi_amc.c")
-        if(PROFILE MATCHES "^(v80)$")
+        if(PROFILE MATCHES "^(v80|v80ll)$")
             set(FW_EMMC_PATH                  "src/device_drivers/emmc/aved/emmc.c")
             set(FW_IF_EMMC_PATH               "src/fal/emmc/fw_if_emmc_amc.c")
             set(FW_IF_SMBUS_BLOCK_IO_PATH     "src/fal/smbus/fw_if_smbus_block_io.c")
@@ -173,7 +173,7 @@ else()
     include_directories(src/profiles)
 
     if(CMAKE_BUILD_TYPE MATCHES "^(Debug)$")
-        if(PROFILE MATCHES "^(v80)$")
+        if(PROFILE MATCHES "^(v80|v80ll)$")
             include_directories(src/fal/emmc/debug)
             include_directories(src/fal/smbus/debug)
             include_directories(src/fal/muxed_device/debug)
@@ -205,11 +205,11 @@ else()
 
     #set custom profile with -DPROFILE flag (rave, v80, etc).
     #Defaults to rave if not specified
-    if(PROFILE MATCHES "^(v80*)$")
-        include_directories(src/profiles/v80)
-        set(PROFILE_FAL_PATH        "src/profiles/v80/profile_fal.c")
+    if(PROFILE MATCHES "^(v80|v80ll)$")
+        include_directories(src/profiles/${PROFILE})
+        set(PROFILE_FAL_PATH        "src/profiles/${PROFILE}/profile_fal.c")
         set(EEPROM_PATH             "src/device_drivers/eeprom/aved/eeprom.c")
-        set(PROFILE_DEBUG_MENU_PATH "src/profiles/v80/profile_debug_menu.c")
+        set(PROFILE_DEBUG_MENU_PATH "src/profiles/${PROFILE}/profile_debug_menu.c")
     else()
         include_directories(src/profiles/rave)
         set(PROFILE_FAL_PATH        "src/profiles/rave/profile_fal.c")
@@ -269,7 +269,7 @@ else()
         ${PROFILE_DEBUG_MENU_PATH})
 
     if(CMAKE_BUILD_TYPE MATCHES "^(Debug)$")
-        if(PROFILE MATCHES "^(v80)$")
+        if(PROFILE MATCHES "^(v80|v80ll)$")
             target_sources(${NAME}
                 PRIVATE src/device_drivers/emmc/debug/emmc_debug.c
                 PRIVATE src/fal/emmc/debug/fw_if_emmc_debug.c

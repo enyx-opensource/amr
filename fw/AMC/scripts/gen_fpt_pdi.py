@@ -98,6 +98,34 @@ fpt_config_data = {
             'partition_flags': 0x00,
         },
     ],
+    # V80LL carries the same MT35XU02GCBA1G12 2 Gb OSPI as the V80, so it uses
+    # the identical partition layout.
+    'fpt_entry_v80ll': [
+        {
+            'type':            0x00000E00,        # "PDI"
+            'base_addr':       0x00080000,
+            'partition_size':  116 * 1024 * 1024, # 0x0740_0000
+            'pdi_md5':         0x00000000000000000000000000000000,
+            'pdi_size':        0x00000000,
+            'partition_flags': 0x00,
+        },
+        {
+            'type':            0x00000E00,        # "PDI"
+            'base_addr':       0x07480000,
+            'partition_size':  116 * 1024 * 1024, # 0x0740_0000
+            'pdi_md5':         0x00000000000000000000000000000000,
+            'pdi_size':        0x00000000,
+            'partition_flags': 0x00,
+        },
+        {
+            'type':            0x00000F00,        # "USER"
+            'base_addr':       0x0E880000,
+            'partition_size':  16 * 1024 * 1024,  # 0x0100_0000
+            'pdi_md5':         0x00000000000000000000000000000000,
+            'pdi_size':        0x00000000,
+            'partition_flags': 0x00,
+        },
+    ],
 }
 
 # Constants

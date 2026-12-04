@@ -169,6 +169,15 @@ static void vProcessPendingSmbusOobInit(void);
 #endif
 #endif
 
+#if (HAL_PL_MAC_REGS_FEATURE == 1)
+static int iWriteMacToPl(void);
+static void vMacRequestIsr(void* pvCallBackRef);
+static int iInitMacRequestIrq(void);
+static void vProcessPendingMacWrite(void);
+static int iWriteTempToPl(void);
+static void vProcessPeriodicTempWrite(void);
+#endif
+
 /**
  * @brief   The main task that init the FAL & proxy drivers
  *
@@ -242,6 +251,14 @@ static XLoader_ClientInstance XLoaderInstance; /* XLoader instance */
 #if (HAL_PL_SMBUS_FEATURE == 1)
 static volatile int iSmbusOobInitPending = FALSE; /* Deferred init after runtime PDI load
                                                      (set from APC task, read from main task) */
+#endif
+
+#if (HAL_PL_MAC_REGS_FEATURE == 1)
+static volatile int iMacWritePending = FALSE; /* Set by the PL IRQ, cleared by the main task */
+static volatile uint32_t ulMacRequestCount = 0U; /* Number of PL requests */
+static int iMacFailureLogged               = FALSE; /* Log a failure only once */
+static int iPlSlaveSeen                    = FALSE; /* The PL has asked for its parameters once: the slave is there */
+static uint32_t ulTempTicks                = 0U;    /* Main task periods since the last write */
 #endif
 
 
@@ -397,9 +414,20 @@ static void vTaskFuncMain(void)
 		(ullAmcInitStatus & AMC_CFG_OUT_OF_BAND_INITIALISED ? "TRUE" : "FALSE"));
 #endif
 
+#if (HAL_PL_MAC_REGS_FEATURE == 1)
+	/* Listen to PL requests once the boot is over (EEPROM ready) */
+	if (OK != iInitMacRequestIrq()) {
+		PLL_ERR(AMC_NAME, "Error initialising the MAC base address request interrupt\r\n");
+	}
+#endif
+
 	for (;;) {
 #if (HAL_PL_SMBUS_FEATURE == 1)
 		vProcessPendingSmbusOobInit();
+#endif
+#if (HAL_PL_MAC_REGS_FEATURE == 1)
+		vProcessPendingMacWrite();
+		vProcessPeriodicTempWrite();
 #endif
 		iOSAL_Task_SleepMs(AMC_TASK_SLEEP_MS);
 	}
@@ -916,6 +944,228 @@ static void vProcessPendingSmbusOobInit(void)
 	}
 }
 #endif /* HAL_PL_SMBUS_FEATURE */
+
+#if (HAL_PL_MAC_REGS_FEATURE == 1)
+/**
+ * @brief   Read the 128-bit FPGA DNA from the PMC eFUSE cache
+ *
+ * @param   pulDna  DNA_0 (bits 31:0) to DNA_3 (bits 127:96)
+ */
+static void vReadDnaFromPmc(uint32_t* pulDna)
+{
+	for (uint32_t i = 0U; i < HAL_PL_DNA_WORDS; i++) {
+		pulDna[i] = HAL_IO_READ32(HAL_PMC_EFUSE_CACHE_DNA_ADDR + (i * sizeof(uint32_t)));
+	}
+}
+
+/**
+ * @brief   Write the DNA to the PL registers DNA_0 to DNA_3
+ */
+static void vWriteDnaToPl(const uint32_t* pulDna)
+{
+	for (uint32_t i = 0U; i < HAL_PL_DNA_WORDS; i++) {
+		HAL_IO_WRITE32(pulDna[i],
+					   HAL_PL_MAC_REGS_BASE_ADDR + HAL_PL_DNA_REGS_OFFSET + (i * sizeof(uint32_t)));
+	}
+}
+
+/**
+ * @brief   Read back the PL DNA registers and compare with the DNA written
+ *
+ * @return  TRUE if the 4 registers match, FALSE otherwise
+ */
+static int iDnaReadBackMatches(const uint32_t* pulDna)
+{
+	int iMatch = TRUE;
+
+	for (uint32_t i = 0U; i < HAL_PL_DNA_WORDS; i++) {
+		if (pulDna[i] != HAL_IO_READ32(HAL_PL_MAC_REGS_BASE_ADDR + HAL_PL_DNA_REGS_OFFSET +
+									   (i * sizeof(uint32_t)))) {
+			iMatch = FALSE;
+		}
+	}
+
+	return iMatch;
+}
+
+/**
+ * @brief   Write the MAC base address and count (from the EEPROM) and the FPGA DNA (from the PMC)
+ *          to the PL registers
+ *
+ * VALID is written only if the read back matches.
+ */
+static int iWriteMacToPl(void)
+{
+	int iStatus                             = ERROR;
+	uint8_t aucMac[EEPROM_MAX_FIELD_SIZE]   = { 0 };
+	uint8_t aucCount[EEPROM_MAX_FIELD_SIZE] = { 0 };
+	uint8_t ucMacSize                       = 0;
+	uint8_t ucCountSize                     = 0;
+	uint32_t aulDna[HAL_PL_DNA_WORDS]       = { 0 };
+	/* Log a failure only once */
+	int iLog = (FALSE == iMacFailureLogged);
+
+	if (AMC_CFG_EEPROM_INITIALISED != (ullAmcInitStatus & AMC_CFG_EEPROM_INITIALISED)) {
+		if (TRUE == iLog) {
+			PLL_WRN(AMC_NAME,
+					"EEPROM not initialised, MAC base address not written to the PL\r\n");
+		}
+	} else if ((OK != iEEPROM_GetFirstMacAddress(aucMac, &ucMacSize)) ||
+			   (HAL_PL_MAC_ADDRESS_SIZE != ucMacSize)) {
+		if (TRUE == iLog) {
+			PLL_ERR(AMC_NAME, "Failed to read the MAC base address from the EEPROM\r\n");
+		}
+	} else if ((OK != iEEPROM_GetMacAddressCount(aucCount, &ucCountSize)) || (1 != ucCountSize)) {
+		if (TRUE == iLog) {
+			PLL_ERR(AMC_NAME, "Failed to read the MAC address count from the EEPROM\r\n");
+		}
+	} else {
+		/* MAC aa:bb:cc:dd:ee:ff (aucMac[0] = aa) -> MSB = 0x0000aabb, LSB = 0xccddeeff */
+		uint32_t ulMsb   = ((uint32_t)aucMac[0] << 8) | (uint32_t)aucMac[1];
+		uint32_t ulLsb   = ((uint32_t)aucMac[2] << 24) | ((uint32_t)aucMac[3] << 16) |
+						   ((uint32_t)aucMac[4] << 8) | (uint32_t)aucMac[5];
+		uint32_t ulCount = (uint32_t)aucCount[0];
+
+		HAL_IO_WRITE32(ulLsb, HAL_PL_MAC_REGS_BASE_ADDR + HAL_PL_MAC_REGS_LSB_OFFSET);
+		HAL_IO_WRITE32(ulMsb, HAL_PL_MAC_REGS_BASE_ADDR + HAL_PL_MAC_REGS_MSB_OFFSET);
+		HAL_IO_WRITE32(ulCount, HAL_PL_MAC_REGS_BASE_ADDR + HAL_PL_MAC_REGS_COUNT_OFFSET);
+
+		/* The DNA shares the MAC request and VALID */
+		vReadDnaFromPmc(aulDna);
+		vWriteDnaToPl(aulDna);
+
+		if ((ulLsb == HAL_IO_READ32(HAL_PL_MAC_REGS_BASE_ADDR + HAL_PL_MAC_REGS_LSB_OFFSET)) &&
+			(ulMsb == (HAL_IO_READ32(HAL_PL_MAC_REGS_BASE_ADDR + HAL_PL_MAC_REGS_MSB_OFFSET) &
+					   0xFFFFU)) &&
+			(ulCount == (HAL_IO_READ32(HAL_PL_MAC_REGS_BASE_ADDR + HAL_PL_MAC_REGS_COUNT_OFFSET) &
+						 0xFFU)) &&
+			(TRUE == iDnaReadBackMatches(aulDna))) {
+			HAL_IO_WRITE32(1U, HAL_PL_MAC_REGS_BASE_ADDR + HAL_PL_MAC_REGS_VALID_OFFSET);
+			PLL_INF(AMC_NAME,
+					"DNA written to the PL: %08x%08x%08x%08x\r\n",
+					(unsigned int)aulDna[3],
+					(unsigned int)aulDna[2],
+					(unsigned int)aulDna[1],
+					(unsigned int)aulDna[0]);
+			PLL_INF(AMC_NAME,
+					"MAC base address written to the PL: %02x:%02x:%02x:%02x:%02x:%02x (count %u, request %u)\r\n",
+					aucMac[0],
+					aucMac[1],
+					aucMac[2],
+					aucMac[3],
+					aucMac[4],
+					aucMac[5],
+					aucCount[0],
+					(unsigned int)ulMacRequestCount);
+			iStatus = OK;
+		} else if (TRUE == iLog) {
+			PLL_ERR(AMC_NAME, "MAC base address or DNA read back from the PL does not match\r\n");
+		}
+	}
+
+	iMacFailureLogged = (OK == iStatus) ? FALSE : TRUE;
+
+	return iStatus;
+}
+
+/**
+ * @brief   Write the FPGA temperature (SYSMON) to the PL register, in 0.1 degC (signed)
+ *
+ * Nothing is written if the SYSMON is not initialised or cannot be read.
+ */
+static int iWriteTempToPl(void)
+{
+	int iStatus  = ERROR;
+	float fTempC = 0.0f;
+
+	if ((AMC_CFG_SYSMON_INITIALISED == (ullAmcInitStatus & AMC_CFG_SYSMON_INITIALISED)) &&
+		(OK == iSYS_MON_ReadTemperature(&fTempC))) {
+		/* Round to 0.1 degC, saturate to int16 */
+		float fTenths = fTempC * 10.0f;
+		int32_t lTenths = (int32_t)((fTenths >= 0.0f) ? (fTenths + 0.5f) : (fTenths - 0.5f));
+
+		if (lTenths > INT16_MAX) {
+			lTenths = INT16_MAX;
+		} else if (lTenths < INT16_MIN) {
+			lTenths = INT16_MIN;
+		}
+
+		HAL_IO_WRITE32((uint32_t)(uint16_t)(int16_t)lTenths,
+					   HAL_PL_MAC_REGS_BASE_ADDR + HAL_PL_TEMP_REGS_OFFSET);
+		iStatus = OK;
+	}
+
+	return iStatus;
+}
+
+/**
+ * @brief   Write the temperature to the PL every HAL_PL_TEMP_PERIOD_MS
+ *
+ * Starts after the first PL request, to avoid accessing a bitstream without the PL registers.
+ */
+static void vProcessPeriodicTempWrite(void)
+{
+	if (TRUE == iPlSlaveSeen) {
+		ulTempTicks++;
+		if (ulTempTicks >= (HAL_PL_TEMP_PERIOD_MS / AMC_TASK_SLEEP_MS)) {
+			ulTempTicks = 0U;
+			(void)iWriteTempToPl();
+		}
+	}
+}
+
+/**
+ * @brief   PL request IRQ handler (rising edge)
+ *
+ * Masks the IRQ and flags the main task, which does the write and re-enables the IRQ.
+ */
+static void vMacRequestIsr(void* pvCallBackRef)
+{
+	(void)pvCallBackRef;
+
+	(void)iOSAL_Interrupt_Disable(HAL_PL_MAC_REGS_IRQ);
+	ulMacRequestCount++;
+	iMacWritePending = TRUE;
+}
+
+/**
+ * @brief   Connect, configure (rising edge) and enable the PL request IRQ
+ *
+ * Must be called from the main task, once the OS is started.
+ */
+static int iInitMacRequestIrq(void)
+{
+	int iStatus = ERROR;
+
+	if ((OSAL_ERRORS_NONE ==
+		 iOSAL_Interrupt_Setup(HAL_PL_MAC_REGS_IRQ, &vMacRequestIsr, NULL)) &&
+		(OSAL_ERRORS_NONE == iOSAL_Interrupt_SetRisingEdge(HAL_PL_MAC_REGS_IRQ)) &&
+		(OSAL_ERRORS_NONE == iOSAL_Interrupt_Enable(HAL_PL_MAC_REGS_IRQ))) {
+		iStatus = OK;
+	}
+
+	return iStatus;
+}
+
+/**
+ * @brief   Handle a pending PL request: write the MAC base address
+ */
+static void vProcessPendingMacWrite(void)
+{
+	if (TRUE == iMacWritePending) {
+		iMacWritePending = FALSE;
+
+		(void)iWriteMacToPl();
+
+		/* The PL registers are present and were reset: write the temperature too */
+		iPlSlaveSeen = TRUE;
+		(void)iWriteTempToPl();
+
+		/* Re-enable the IRQ: the PL repeats its request until answered */
+		(void)iOSAL_Interrupt_Enable(HAL_PL_MAC_REGS_IRQ);
+	}
+}
+#endif /* HAL_PL_MAC_REGS_FEATURE */
 
 #if (HAL_SMBUS_FEATURE == 1)
 /**
