@@ -27,6 +27,7 @@ if [ "${MOD_NAME}" = "ami" ]; then
 elif [ "${MOD_NAME}" = "libami" ]; then
     echo "Removing source files from /usr/src/${MOD_NAME}-${MOD_VER_STR}"
     rm -rf "/usr/src/${MOD_NAME}-${MOD_VER_STR}"
+    rm -f /etc/ld.so.conf.d/libami.conf
 elif [ "${MOD_NAME}" = "amitool" ]; then
     echo "Removing source files from /usr/src/${MOD_NAME}-${MOD_VER_STR}"
     rm -rf "/usr/src/${MOD_NAME}-${MOD_VER_STR}"

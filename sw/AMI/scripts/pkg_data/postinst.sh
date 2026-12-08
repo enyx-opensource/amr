@@ -252,6 +252,10 @@ elif [ "${MOD_NAME}" = "libami" ]; then
     mkdir -p /usr/local/include/ami
     cp -f "/usr/src/${MOD_NAME}-${MOD_VER_STR}/api/include"/*.h /usr/local/include/ami/
 
+    # RHEL-family systems do not search /usr/local/lib by default
+    if ! grep -qsx "/usr/local/lib" /etc/ld.so.conf /etc/ld.so.conf.d/*.conf; then
+        echo "/usr/local/lib" > /etc/ld.so.conf.d/libami.conf
+    fi
     ldconfig
 
     echo "SUCCESS: ${MOD_NAME} ${MOD_VER_STR} installed"
