@@ -8,6 +8,7 @@
  */
 
 /* common includes */
+#include <math.h>
 #include "standard.h"
 #include "util.h"
 #include "amc_cfg.h"
@@ -257,7 +258,7 @@ static volatile int iSmbusOobInitPending = FALSE; /* Deferred init after runtime
 static volatile int iMacWritePending = FALSE; /* Set by the PL IRQ, cleared by the main task */
 static volatile uint32_t ulMacRequestCount = 0U; /* Number of PL requests */
 static int iMacFailureLogged               = FALSE; /* Log a failure only once */
-static int iPlSlaveSeen                    = FALSE; /* The PL has asked for its parameters once: the slave is there */
+static volatile int iPlSlaveSeen           = FALSE; /* The PL has asked for its parameters once: the slave is there */
 static uint32_t ulTempTicks                = 0U;    /* Main task periods since the last write */
 #endif
 
@@ -498,6 +499,11 @@ static int iApcCallback(EVLSignal* pxSignal)
 #if (HAL_PL_SMBUS_FEATURE == 1)
 			if (APC_PROXY_PDI_PL_LOADED == pxSignal->ucAdditionalData) {
 				vRequestSmbusOobInitAfterPdiLoad();
+			}
+#endif
+#if (HAL_PL_MAC_REGS_FEATURE == 1)
+			if (APC_PROXY_PDI_PL_LOADED == pxSignal->ucAdditionalData) {
+				iPlSlaveSeen = FALSE;
 			}
 #endif
 			iStatus = iAMI_SetPdiDownloadCompleteResponse(pxSignal, AMI_PROXY_RESULT_SUCCESS);
@@ -1079,7 +1085,7 @@ static int iWriteTempToPl(void)
 	float fTempC = 0.0f;
 
 	if ((AMC_CFG_SYSMON_INITIALISED == (ullAmcInitStatus & AMC_CFG_SYSMON_INITIALISED)) &&
-		(OK == iSYS_MON_ReadTemperature(&fTempC))) {
+		(OK == iSYS_MON_ReadTemperature(&fTempC)) && isfinite(fTempC)) {
 		/* Round to 0.1 degC, saturate to int16 */
 		float fTenths = fTempC * 10.0f;
 		int32_t lTenths = (int32_t)((fTenths >= 0.0f) ? (fTenths + 0.5f) : (fTenths - 0.5f));
@@ -1107,10 +1113,12 @@ static void vProcessPeriodicTempWrite(void)
 {
 	if (TRUE == iPlSlaveSeen) {
 		ulTempTicks++;
-		if (ulTempTicks >= (HAL_PL_TEMP_PERIOD_MS / AMC_TASK_SLEEP_MS)) {
+		if (ulTempTicks >= ((HAL_PL_TEMP_PERIOD_MS + AMC_TASK_SLEEP_MS - 1U) / AMC_TASK_SLEEP_MS)) {
 			ulTempTicks = 0U;
 			(void)iWriteTempToPl();
 		}
+	} else {
+		ulTempTicks = 0U;
 	}
 }
 
