@@ -9,7 +9,7 @@
 # different -output directories do not interfere with each other.
 #
 # Usage:
-#   ./build_driver.sh [-format <deb|rpm|all>] [-output <dir>]
+#   ./build_driver.sh [-format <deb|rpm|all>] [-release <string>] [-output <dir>]
 
 set -Eeuo pipefail
 
@@ -18,6 +18,7 @@ AMI_SRC="${SCRIPT_DIR}/sw/AMI"
 EXPECTED_PACKAGES=(ami libami amitool)
 # Package format: deb (default, needs dpkg-deb), rpm (needs rpmbuild) or all
 FORMAT="deb"
+RELEASE=""
 
 # Build results directory. Defaults to the current directory.
 OUTPUT_DIR="$(pwd)"
@@ -29,6 +30,7 @@ print_help() {
 	  -format <deb|rpm|all>
 	                      Package format to build: deb (needs dpkg-deb), rpm (needs
 	                      rpmbuild) or all. Default: deb
+	  -release <string>   Package release (default: build date)
 	  -output <path>      Directory where build_ami/ is written. Created if missing.
 	                      Use a distinct directory per concurrent run.
 	                      Default: current directory
@@ -37,7 +39,7 @@ print_help() {
 	Examples:
 	  ./build_driver.sh
 	  ./build_driver.sh -format rpm
-	  ./build_driver.sh -output /data/runs/ami_1
+	  ./build_driver.sh -format deb -release 1 -output /data/runs/ami_1
 
 	=========================================================================================
 	EOF
@@ -60,6 +62,14 @@ while [[ $# -gt 0 ]]; do
 			exit 1
 			;;
 		esac
+		;;
+	-release|--release)
+		shift
+		if [[ ! "${1:-}" =~ ^[A-Za-z0-9.+~]+$ ]]; then
+			echo "Error: -release requires an argument made of letters, digits and . + ~" >&2
+			exit 1
+		fi
+		RELEASE="$1"
 		;;
 	-output|--output|-out|--out)
 		shift
@@ -92,9 +102,12 @@ for tool in "${REQUIRED_TOOLS[@]}"; do
 	fi
 done
 
-if [[ ! -d "/lib/modules/$(uname -r)/build" ]]; then
-	echo "Error: kernel headers for $(uname -r) not found (/lib/modules/$(uname -r)/build)." >&2
-	echo "       Install them: sudo apt install linux-headers-$(uname -r)" >&2
+KDIR="${KERNEL_DIR:-/lib/modules/$(uname -r)/build}"
+if [[ ! -d "${KDIR}" ]]; then
+	echo "Error: kernel headers not found (${KDIR})." >&2
+	if [[ -z "${KERNEL_DIR:-}" ]]; then
+		echo "       Install them: sudo apt install linux-headers-$(uname -r)" >&2
+	fi
 	exit 1
 fi
 
@@ -111,13 +124,13 @@ echo "Using output dir=${OUTPUT_DIR}"
 echo "Using package format=${FORMAT}"
 
 # The packaging scripts build in place (make clean/make in driver, api, app):
-# work on a private copy of sw/AMI, removed on exit.
-WORK_DIR="$(mktemp -d "${OUTPUT_DIR}/.ami_src.XXXXXX")"
+# work on a private copy outside OUTPUT_DIR so -output inside sw/AMI cannot recurse.
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ami_src.XXXXXX")"
 trap 'rm -rf "${WORK_DIR}"' EXIT
 cp -a "${AMI_SRC}/." "${WORK_DIR}/"
 
 cd "${OUTPUT_DIR}"
-"${WORK_DIR}/scripts/build.sh" -driver ami -format "${FORMAT}"
+"${WORK_DIR}/scripts/build.sh" -driver ami -format "${FORMAT}" ${RELEASE:+-release "${RELEASE}"}
 
 # sw/AMI/scripts/build.sh exits 0 even when no package was produced: check ourselves.
 # deb files are named <pkg>_<version>_<arch>.deb, rpm files <pkg>-<version>-<release>.<arch>.rpm

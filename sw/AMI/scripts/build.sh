@@ -58,8 +58,8 @@ while [[ $# -gt 0 ]]; do
             ;;
         -release)
             shift
-            if [[ ! "${1:-}" =~ ^[A-Za-z0-9.+~_]+$ ]]; then
-                echo "ERROR: -release requires an argument made of letters, digits and . + ~ _" >&2
+            if [[ ! "${1:-}" =~ ^[A-Za-z0-9.+~]+$ ]]; then
+                echo "ERROR: -release requires an argument made of letters, digits and . + ~" >&2
                 exit 1
             fi
             PKG_RELEASE="$1"
