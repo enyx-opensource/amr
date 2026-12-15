@@ -32,7 +32,14 @@ def main(argv):
     info = read_os_release()
     if argv == ['-is']:
         os_id = info.get('ID', '')
-        print(LSB_IDS.get(os_id, os_id))
+        if os_id in LSB_IDS:
+            print(LSB_IDS[os_id])
+            return
+        for like_id in info.get('ID_LIKE', '').split():
+            if like_id in LSB_IDS:
+                print(LSB_IDS[like_id])
+                return
+        print(os_id)
     elif argv == ['-rs']:
         print(info.get('VERSION_ID', ''))
     else:
