@@ -142,8 +142,7 @@ while [[ $# -gt 0 ]]; do
 			echo "Error: -output requires a path argument"
 			exit 1
 		fi
-		mkdir -p "$1"
-		OUTPUT_DIR="$(cd "$1" && pwd)"
+		OUTPUT_DIR="$(resolve_absolute_path "$1")"
 		echo "Using output dir=${OUTPUT_DIR}"
 		;;
 	-jobs|--jobs)
@@ -167,16 +166,27 @@ if $USE_XSA && $USE_SDT; then
 	exit 1
 fi
 
-# All build results (build_*, amc_bsp) are created relative to the current directory
-cd "${OUTPUT_DIR}"
-
-# Build HW from source when no XSA or SDT is provided
 if ! $USE_XSA && ! $USE_SDT; then
 	if [[ -z "${PROFILE_PLATFORM_PATHS[$PROFILE]+x}" ]]; then
 		echo "Error: No hardware platform for profile '${PROFILE}' (available: ${!PROFILE_PLATFORM_PATHS[*]}). Pass -xsa or -sdt."
 		exit 1
 	fi
+	require_tool_env XILINX_VIVADO Vivado
+fi
 
+require_tool_env XILINX_VITIS Vitis
+if ! command -v armr5-none-eabi-gcc >/dev/null 2>&1; then
+	echo "Error: armr5-none-eabi-gcc is not in the PATH. Add the R5 compiler of Vitis to it:" >&2
+	echo "       export PATH=\${XILINX_VITIS}/gnu/armr5/lin/gcc-arm-none-eabi/bin:\${PATH}" >&2
+	exit 1
+fi
+
+# All build results (build_*, amc_bsp) are created relative to the current directory
+mkdir -p "${OUTPUT_DIR}"
+cd "${OUTPUT_DIR}"
+
+# Build HW from source when no XSA or SDT is provided
+if ! $USE_XSA && ! $USE_SDT; then
 	HW_DIR="build_${PROFILE}"
 	rm -rf "${HW_DIR}"
 	mkdir -p "${HW_DIR}"
@@ -185,14 +195,14 @@ if ! $USE_XSA && ! $USE_SDT; then
 	platform_path="${PROFILE_PLATFORM_PATHS[$PROFILE]}"
 	if [[ -d "${HW_REPO_URL}" ]]; then
 		echo "Copying local repo ${HW_REPO_URL}"
-		cp -r "${HW_REPO_URL}" amr_vivado_designs
+		mkdir -p amr_vivado_designs
+		tar -C "${HW_REPO_URL}" --exclude=.git --exclude=project --exclude=project_sdt -cf - . |
+			tar -C amr_vivado_designs -xf -
 	else
 		echo "Cloning ${HW_REPO_URL}"
 		git clone "${HW_REPO_URL}" amr_vivado_designs
 	fi
 	cd "amr_vivado_designs/${platform_path}"
-
-	require_tool_env XILINX_VIVADO Vivado
 
 	make xsa JOBS="${JOBS}"
 	XSA="$(realpath "project/$(basename "${platform_path}").xsa")"
@@ -202,13 +212,6 @@ if ! $USE_XSA && ! $USE_SDT; then
 fi
 
 # Build OSPI and AMC FW
-require_tool_env XILINX_VITIS Vitis
-if ! command -v armr5-none-eabi-gcc >/dev/null 2>&1; then
-	echo "Error: armr5-none-eabi-gcc is not in the PATH. Add the R5 compiler of Vitis to it:" >&2
-	echo "       export PATH=\${XILINX_VITIS}/gnu/armr5/lin/gcc-arm-none-eabi/bin:\${PATH}" >&2
-	exit 1
-fi
-
 if $USE_XSA; then
 	"${SCRIPT_DIR}/fw/AMC/scripts/build.sh" -xsa "${XSA}" -profile "${PROFILE}"
 else
