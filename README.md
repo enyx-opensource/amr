@@ -9,6 +9,10 @@
 [![Test](https://img.shields.io/badge/-2._Test-important)](#2-test)
 [![Glossary](https://img.shields.io/badge/-3._Glossary-yellow)](#3-glossary)
 [![References](https://img.shields.io/badge/-4._References-lightgrey)](#4-references)
+[![Fork](https://img.shields.io/badge/-5._About_this_fork-orange)](#5-about-this-fork)
+
+> **Fork notice.** This is a fork of [Xilinx/amr](https://github.com/Xilinx/amr) with a V80LL profile, build and packaging improvements and a few
+> changes specific to our designs. It is not an official AMD release. See [About this fork](#5-about-this-fork).
 
 ### 1. Introduction
 
@@ -68,3 +72,52 @@ The following table lists available AMI commands. Use `--help` with any command 
 2. [AMD Embedded+](https://www.amd.com/en/products/embedded/embedded-plus.html)
 3. [AMR Docs](https://xilinx.github.io/amr-docs/)
 4. [AVED: For legacy AVED solution for Alveo V80, please refer to this link](https://github.com/Xilinx/AVED)
+
+### 5. About this fork
+
+This repository is a fork of [Xilinx/amr](https://github.com/Xilinx/amr), based on the upstream tag `xilinx_v2026.2`.
+The changes are kept as small, separate commits on top of the upstream history, so that they can be reviewed one by one and proposed upstream.
+Commits that only make sense for our own designs are prefixed with `[EXEGY specific]`: skip them with
+`git log --invert-grep --grep='EXEGY specific'` or leave them out when cherry-picking.
+
+#### What differs from upstream
+
+| Area | Change |
+|:-----|:-------|
+| AMC firmware | `v80ll` profile (same device and OSPI flash as the V80). Its hardware comes from an XSA you provide: build with `-xsa` or `-sdt` |
+| AMC firmware | The temperature of a module is read according to its type (QSFP, SFP with or without diagnostics), so a SFP in a QSA no longer reads as 105 C |
+| Build script | `-designs <path or url>` (alias `-internal`), `-output <dir>`, `-jobs <n>`; Vivado, Vitis and the R5 compiler are taken from the environment |
+| AMI packages | `build_driver.sh` builds the `ami`, `amitool` and `libami` packages without the hardware and firmware stages; `-format <deb\|rpm\|all>` and `-release <string>` select the format and the release |
+| AMI DKMS module | Built for the kernel DKMS asks for, not the running one; built without the verbose logging (`AMI_DEBUG=0`) |
+| `[EXEGY specific]` | The AMC writes the MAC base address, the FPGA temperature and the FPGA DNA to registers of the PL, enabled by `HAL_PL_MAC_REGS_FEATURE` in the `v80` and `v80ll` profiles. Set it to `0` if your design has no such registers |
+
+#### Build the AMI packages
+
+```bash
+# deb packages (default), rpm packages, or both; needs the kernel headers of the running kernel
+./build_driver.sh -format deb -output /tmp/ami
+./build_driver.sh -format rpm -output /tmp/ami
+
+# or call the script directly, for another kernel and a fixed release
+KERNEL_DIR=/usr/src/linux-headers-<version> sw/AMI/scripts/build.sh -driver ami -format deb -release 1
+```
+
+The packages are `ami` (kernel driver, built by DKMS at install time), `amitool` and `libami`, named `ami_<version>-0.<git hash>.<release>`.
+Without `-release`, the release is the build date. The driver can be loaded with `sudo modprobe ami` once the DKMS module is built.
+
+#### Build the firmware
+
+```bash
+./build.sh -profile v80 -xsa /path/to/design.xsa      # or -sdt <path>
+./build.sh -profile v80ll -xsa /path/to/design.xsa    # the v80ll profile needs an XSA or an SDT
+./build.sh -profile v80 --designs ../amr_vivado_designs   # build the hardware from a designs repository
+```
+
+#### Licenses
+
+The repository is under the MIT license (see `LICENSE.md`). The AMI kernel driver files carry their own `GPL-2.0-only` SPDX identifier.
+
+#### Contributing
+
+Open an issue or a pull request on this repository. Changes that are not specific to our designs are good candidates to be proposed to [Xilinx/amr](https://github.com/Xilinx/amr).
+

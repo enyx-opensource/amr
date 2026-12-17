@@ -695,6 +695,19 @@ int iOSAL_Interrupt_Enable(uint8_t ucInterruptID);
  */
 int iOSAL_Interrupt_Disable(uint8_t ucInterruptID);
 
+/**
+ * iOSAL_Interrupt_SetRisingEdge() - Configure an interrupt as rising edge sensitive
+ *
+ * Default is level sensitive. Call after iOSAL_Interrupt_Setup(), before iOSAL_Interrupt_Enable().
+ *
+ * @ucInterruptID: Interrupt ID (defined in BSP)
+ *
+ * @return  OSAL_ERRORS_NONE                no errors, call was successful
+ *          OSAL_ERRORS_OS_NOT_STARTED      the OS is not started
+ *
+ */
+int iOSAL_Interrupt_SetRisingEdge(uint8_t ucInterruptID);
+
 /*****************************************************************************/
 /* Thread safe APIs                                                          */
 /*****************************************************************************/

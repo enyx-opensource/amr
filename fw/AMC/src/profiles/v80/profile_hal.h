@@ -36,6 +36,28 @@ used here (do not pre-add 32). */
 #define HAL_SMBUS_INIT_PROBE_TIMEOUT_MS  (100U)
 #define HAL_SMBUS_INIT_PROBE_INTERVAL_MS (10U)
 
+/* MAC base address registers in the PL (AXI4 slave on M_AXI_LPD, no XPAR_* base address generated).
+ * Write LSB, MSB, COUNT and DNA, then VALID. */
+#define HAL_PL_MAC_REGS_FEATURE      (1)
+#define HAL_PL_MAC_ADDRESS_SIZE      (6U) /* Size of the MAC address read from the EEPROM */
+#define HAL_PL_MAC_REGS_BASE_ADDR    (0x80000000U)
+#define HAL_PL_MAC_REGS_LSB_OFFSET   (0x0U) /* R/W: MAC[31:0] */
+#define HAL_PL_MAC_REGS_MSB_OFFSET   (0x4U) /* R/W: MAC[47:32] in bits 15:0 */
+#define HAL_PL_MAC_REGS_COUNT_OFFSET (0x8U) /* R/W: MAC address count in bits 7:0 */
+#define HAL_PL_MAC_REGS_VALID_OFFSET (0xCU) /* WO: bit 0 = 1 declares the parameters available */
+/* FPGA temperature (SYSMON) written to the PL: signed, 0.1 degC units (200 = 20.0 degC), bits 15:0.
+ * Written at each PL request, then every HAL_PL_TEMP_PERIOD_MS. */
+#define HAL_PL_TEMP_REGS_OFFSET (0x10U) /* R/W: temperature in 0.1 degC, signed, bits 15:0 */
+#define HAL_PL_TEMP_PERIOD_MS   (1000U) /* Period of the temperature write */
+/* FPGA DNA: 128 bits read from the PMC eFUSE cache (EFUSE_CACHE_DNA_0 to _3), written to the PL
+ * registers DNA_0 (bits 31:0) to DNA_3 (bits 127:96) before VALID. */
+#define HAL_PL_DNA_WORDS             (4U)
+#define HAL_PL_DNA_REGS_OFFSET       (0x14U)       /* R/W: DNA_0 to DNA_3, 4 bytes each */
+#define HAL_PMC_EFUSE_CACHE_DNA_ADDR (0xF1250020U) /* EFUSE_CACHE_DNA_0, DNA_1 to DNA_3 follow */
+/* PL request IRQ (rising edge): PL_PS_GROUP0[0], GIC ID 116. Raw SPI number (the BSP adds 32).
+ * No 'interrupts' entry in pl.dtsi. */
+#define HAL_PL_MAC_REGS_IRQ (84U)
+
 #define HAL_EEPROM_VERSION            (EEPROM_VERSION_4_0)
 #define HAL_EEPROM_I2C_BUS            (0)
 #define HAL_EEPROM_SLAVE_ADDRESS      (0x52)

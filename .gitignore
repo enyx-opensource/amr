@@ -45,3 +45,6 @@ IDE.log
 
 # Others
 .nfs*
+
+# Build directories
+build_*/

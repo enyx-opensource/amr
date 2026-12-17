@@ -872,6 +872,8 @@ static void vProxyDriverTask(void* pvArgs)
 										pxThis->pxSensorData[i].pxReadings[j].ulSensorValue;
 								}
 							} else {
+								/* No stale value: it would still be compared to the limits */
+								pxThis->pxSensorData[i].pxReadings[j].ulSensorValue = 0;
 								pxThis->pxSensorData[i].pxReadings[j].xSensorStatus =
 									ASC_PROXY_DRIVER_SENSOR_STATUS_DATA_NOT_AVAILABLE;
 							}

@@ -10,6 +10,12 @@ MOD_VER_STR="$2"
 echo "Removing ${MOD_NAME} ${MOD_VER_STR}"
 
 if [ "${MOD_NAME}" = "ami" ]; then
+    # Remove the module from DKMS before dpkg removes its sources
+    if command -v dkms >/dev/null 2>&1; then
+        echo "Removing ${MOD_NAME} ${MOD_VER_STR} from DKMS"
+        dkms remove -m "${MOD_NAME}" -v "${MOD_VER_STR}" --all 2>/dev/null || true
+    fi
+
     # Remove vfio-pci udev rules when removing ami kernel driver
     if [ -f /etc/udev/rules.d/90-ami-vfio.rules ]; then
         echo "Removing vfio-pci udev rules"
@@ -21,6 +27,7 @@ if [ "${MOD_NAME}" = "ami" ]; then
 elif [ "${MOD_NAME}" = "libami" ]; then
     echo "Removing source files from /usr/src/${MOD_NAME}-${MOD_VER_STR}"
     rm -rf "/usr/src/${MOD_NAME}-${MOD_VER_STR}"
+    rm -f /etc/ld.so.conf.d/libami.conf
 elif [ "${MOD_NAME}" = "amitool" ]; then
     echo "Removing source files from /usr/src/${MOD_NAME}-${MOD_VER_STR}"
     rm -rf "/usr/src/${MOD_NAME}-${MOD_VER_STR}"

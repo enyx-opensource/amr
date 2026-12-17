@@ -98,6 +98,7 @@ CWD = os.getcwd(); # get current working directory
 
 DIST_ID_CENTOS  = 'CentOS'
 DIST_ID_UBUNTU  = 'Ubuntu'
+DIST_ID_DEBIAN  = 'Debian'
 DIST_ID_REDHAT  = 'RedHatEnterprise'
 DIST_ID_REDHAT2 = 'RedHatEnterpriseWorkstation'
 DIST_ID_SLES    = 'SUSE'
@@ -105,6 +106,7 @@ DIST_ID_RHEL    = 'RHEL'
 SUPPORTED_DIST_ID = [
     DIST_ID_CENTOS,
     DIST_ID_UBUNTU,
+    DIST_ID_DEBIAN,
     DIST_ID_REDHAT,
     DIST_ID_REDHAT2,
     DIST_ID_SLES,
@@ -112,7 +114,14 @@ SUPPORTED_DIST_ID = [
 ]
 
 DIST_RPM = [DIST_ID_CENTOS, DIST_ID_REDHAT, DIST_ID_REDHAT2, DIST_ID_SLES, DIST_ID_RHEL]
-DIST_DEB = [DIST_ID_UBUNTU]
+DIST_DEB = [DIST_ID_UBUNTU, DIST_ID_DEBIAN]
+
+# lsb_release is not installed by default on the RHEL family: fall back to a
+# small /etc/os-release based replacement supporting -is and -rs.
+if shutil.which('lsb_release'):
+    LSB_RELEASE = ['lsb_release']
+else:
+    LSB_RELEASE = [sys.executable, abspath(join(os.path.dirname(os.path.realpath(__file__)), 'os_release.py'))]
 
 ARCH_X86_64  = 'x86_64'
 ARCH_AMD64   = 'amd64'
@@ -236,12 +245,12 @@ def get_git_info(id):
     try:
         git_hash = subprocess.check_output(
             ['git', 'rev-parse', 'HEAD'],
-            text=True
+            universal_newlines=True
         ).strip()
 
         git_date = subprocess.check_output(
             ['git', 'log', '-1', '--pretty=format:%cd', '--date=format:%Y%m%d'],
-            text=True
+            universal_newlines=True
         ).strip()
 
         return git_hash, git_date
@@ -265,7 +274,7 @@ def append_git_to_makefile(id, makefile):
     modified = False
     for i, line in enumerate(lines):
         # Match CFLAGS line (handle various formats)
-        if re.match(r'^CFLAGS\s*[:+]?=', line):
+        if re.match(r'^(AMI_)?CFLAGS\s*[:+]?=', line):
             # Remove trailing newline
             line = line.rstrip('\n')
             # Append git defines

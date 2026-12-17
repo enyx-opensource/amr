@@ -848,12 +848,16 @@ static uint32_t ulReadQsfpDevice(void* pvFwIf,
 			 */
 			switch (pxCfg->xHwLevel) {
 			case FW_IF_MUXED_DEVICE_HW_LEVEL_MEMORY_MAP: {
-				/* read QSFP memory map registers */
+				/* read QSFP memory map registers, at the address given in the register parameter if any */
+				uint8_t ucI2cAddr = (uint8_t)(ullSrcPort >> FW_IF_MUXED_DEVICE_I2C_ADDR_SHIFT);
+				if (0 == ucI2cAddr) {
+					ucI2cAddr = pxCfg->ucDeviceI2cAddr;
+				}
 				pucWriteBuff[0] = (uint8_t)ullSrcPort;
 
 				if (ERROR !=
 					iI2C_SendRecv(pxThis->xLocalCfg.ulI2CBusNum,
-						pxCfg->ucDeviceI2cAddr,
+						ucI2cAddr,
 						pucWriteBuff,
 						1,
 						pucData,

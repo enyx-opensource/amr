@@ -177,7 +177,7 @@ def main(args):
             config['system']['dist_id'] = DIST_ID_UBUNTU if opt.format == 'deb' else DIST_ID_REDHAT
             log_info('GPKG-05', 'Forcing package format via --format ' + opt.format + ' (dist_id: ' + config['system']['dist_id'] + ')')
         else:
-            cmd = ['lsb_release', '-is']
+            cmd = LSB_RELEASE + ['-is']
             log_file_name = abspath(join(out_dir, 'lsb_release_is.log'))
             log_info('GPKG-05', 'Get distribution ID')
             exec_step_cmd('GPKG-15', step, cmd, log_file_name)
@@ -195,7 +195,7 @@ def main(args):
         log_info('GPKG-16', 'Current distribution ID: ' + config['system']['dist_id'])
 
         # Get config['system']['dist_rel']
-        cmd = ['lsb_release', '-rs']
+        cmd = LSB_RELEASE + ['-rs']
         log_file_name = abspath(join(out_dir, 'lsb_release_rs.log'))
         exec_step_cmd('GPKG-15', step, cmd, log_file_name)
         log_file = open(log_file_name, mode='r')
